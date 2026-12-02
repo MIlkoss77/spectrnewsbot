@@ -497,7 +497,7 @@ def main() -> int:
         doc = fitz.open(OUT_PDF)
         print(f"[OK] Страниц в PDF: {len(doc)}")
         for i, page in enumerate(doc):
-            links = [l.get("uri") for l in page.get_links() if l.get("uri")]
+            links = [lnk.get("uri") for lnk in page.get_links() if lnk.get("uri")]
             if links:
                 print(f"     Стр. {i + 1} ссылки: {links}")
         doc.close()

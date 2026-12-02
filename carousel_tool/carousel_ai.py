@@ -12,7 +12,7 @@ import logging
 from typing import Dict, List, Tuple, Optional
 import httpx
 
-from config import OPENROUTER_API_KEY, OPENROUTER_MODEL, PROXY_URL
+from config import OPENROUTER_API_KEY, PROXY_URL
 from carousel_tool.spectr_carousel_generator import SpectrCarouselGenerator
 
 logger = logging.getLogger(__name__)
@@ -384,7 +384,7 @@ def _get_fallback_deck(topic_info: Dict[str, str]) -> Dict:
             {
                 "type": "cover",
                 "badge": topic_info.get("category", "НЕЙРОБИОЛОГИЯ // АРХИВ СССР"),
-                "title": f"ЯНТАРНАЯ КИСЛОТА: СЕКРЕТ *АКАДЕМГОРОДКА* ДЛЯ СОСУДОВ МОЗГА",
+                "title": "ЯНТАРНАЯ КИСЛОТА: СЕКРЕТ *АКАДЕМГОРОДКА* ДЛЯ СОСУДОВ МОЗГА",
                 "subtitle": "Как советские ученые снимали кислородное голодание нейронов за 120 секунд без стимуляторов.",
                 "bg_image": "carousel_tool/assets/cyan_brain_bg.jpg",
             },

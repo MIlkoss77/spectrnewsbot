@@ -112,6 +112,37 @@ def build_lead_magnet_keyboard(user_id=None, include_pay: bool = True):
 
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
+
+def build_buy_keyboard(user_id=None, include_free_pdf: bool = True):
+    """Клавиатура прямого выбора и оплаты полной системы и закрытого клуба."""
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    guide_link = payment_link_for("guide", user_id) or "https://spectrmind.ru/api/pay/neuro-hacker"
+    channel_link = payment_link_for("channel", user_id) or "https://spectrmind.ru"
+
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"\U0001f9e0 Оплатить «НЕЙРО ПРОТОКОЛЫ» — {NEUROGUIDE_PRICE or '1990₽'}",
+                url=guide_link,
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"\U0001f512 Подписка SPECTR CLUB — {PAID_CHANNEL_PRICE or '990₽'}/мес",
+                url=channel_link,
+            )
+        ],
+    ]
+    if include_free_pdf:
+        rows.append(
+            [InlineKeyboardButton(text="\U0001f4c4 Скачать бесплатный мини-гайд (PDF)", callback_data="get_free_guide")]
+        )
+    if CHANNEL_LINK:
+        rows.append([InlineKeyboardButton(text="\U0001f4da Бесплатный канал", url=CHANNEL_LINK)])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
 # ---- Robokassa: ссылки на оплату формируются на лету -----------------------
 # Ссылки вида /Merchant/Index/{guid} — это разовые счёта из личного кабинета,
 # они истекают, и кнопка в канале со временем отдаёт 500. Поэтому адрес

@@ -823,8 +823,6 @@ class SpectrCarouselGenerator:
 
             steps = slide.get("steps") or slide.get("items") or slide.get("protocol") or []
             f_step_num = self._font("primary", 40)
-            f_step_tag = self._font("mono", 14)
-            f_step_title = self._font("secondary", 28)
             f_step_desc = self._font("secondary", 24)
 
             avail_h = (self.HEIGHT - self.MARGIN_BOTTOM - 90) - top_y

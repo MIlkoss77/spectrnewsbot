@@ -1,8 +1,8 @@
 import logging
 import os
 
-from aiogram import Router
-from aiogram.types import FSInputFile, InputMediaPhoto, Message
+from aiogram import F, Router
+from aiogram.types import CallbackQuery, FSInputFile, InputMediaPhoto, Message
 from aiogram.filters import CommandStart, Command
 
 import database
@@ -14,11 +14,12 @@ from config import (
     LEAD_MAGNET_CAPTION,
     PDF_PATH,
     PREMIUM_CHANNEL_ID,
+    build_buy_keyboard,
     build_lead_magnet_keyboard,
     build_welcome_keyboard,
 )
 from content.generator import PollPost, generate_content, generate_premium_content
-from content.html_formatter import _balance_tags, format_post_html, split_post_for_photo
+from content.html_formatter import format_post_html, split_post_for_photo
 from content.image_generator import generate_post_image
 from content.prompts import CONTENT_TYPES, PREMIUM_CONTENT_TYPES
 from scheduler import send_post
@@ -70,9 +71,77 @@ def _start_source(message: Message) -> str:
     return parts[1].strip()[:64]
 
 
+BUY_OFFER_TEXT = (
+    "🧠 <b>Полная система «SPECTRMIND // НЕЙРО ПРОТОКОЛЫ» (21 день)</b>\n\n"
+    "Если ты готов забрать максимум концентрации, энергии и глубокого сна без выгорания:\n\n"
+    "<b>1️⃣ Полный нейро-курс «НЕЙРО ПРОТОКОЛЫ» — 1 990 ₽</b> (вместо <s>3 990 ₽</s>)\n"
+    "• <b>Дофаминовый детокс 2.0:</b> восстановление рецепторов D2 за 7 дней\n"
+    "• <b>Архитектура сна:</b> синхронизация глубокого сна NREM 3 и REM\n"
+    "• <b>Матрица решений и сосуды:</b> 4 часа сверхглубокой работы вместо 12 часов суеты\n"
+    "• <b>Календари циклирования (90 дней)</b> + <b>БОНУС 7 дней в SPECTR CLUB</b>\n\n"
+    "<b>2️⃣ Закрытый клуб SPECTR CLUB — 990 ₽/мес</b>\n"
+    "• Ежедневные утренние микро-протоколы в 8:00, разборы исследований и поддержка комьюнити\n\n"
+    "<i>Сразу после оплаты через Robokassa материалы придут на указанный email, "
+    "а ссылка в закрытый клуб активируется автоматически.</i>\n\n"
+    "Выбирай формат по кнопке ниже 👇"
+)
+
+
+async def _send_buy_offer(message: Message, user_id: int) -> None:
+    """Отправить экран выбора и оплаты полной системы / клуба."""
+    await message.answer(
+        BUY_OFFER_TEXT,
+        parse_mode="HTML",
+        reply_markup=build_buy_keyboard(user_id=user_id, include_free_pdf=True),
+        disable_web_page_preview=True,
+    )
+
+
+async def _send_free_guide(message: Message, user, source: str = "") -> None:
+    """Отправить бесплатный PDF-протокол и запланировать автоворонку."""
+    if not os.path.exists(PDF_PATH):
+        logger.error("PDF не найден: %s", PDF_PATH)
+        await message.answer(
+            "\u26a0\ufe0f Гайд временно недоступен. Напиши нам — отправим вручную."
+        )
+        return
+
+    first_name = ((getattr(user, "first_name", None) or "") if user else "").strip() or "друг"
+    user_id = user.id if user else message.chat.id
+    username = getattr(user, "username", None) if user else None
+
+    greeting = (
+        f"Привет, {first_name}! 🧠\n\n"
+        "Твой доступ к протоколу <b>SpectrMind</b> открыт.\n"
+        "Скачивай PDF-руководство ниже 👇"
+    )
+    # Если пользователь зашёл без рекламной метки (например, из канала) — сразу даём ссылку на /buy и кнопки оплаты
+    include_pay = not bool((source or "").strip())
+    if include_pay:
+        greeting += "\n\nНужна сразу полная 21-дневная система (1 990 ₽) или клуб (990 ₽/мес)? Жми 👉 /buy"
+
+    await message.answer(greeting, parse_mode="HTML")
+    kb = build_lead_magnet_keyboard(user_id=user_id, include_pay=True) if include_pay else build_welcome_keyboard()
+    await message.answer_document(
+        document=FSInputFile(PDF_PATH, filename="SPECTR_Prefrontal_Protocol.pdf"),
+        caption=LEAD_MAGNET_CAPTION,
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    logger.info("Гайд выдан пользователю %s (@%s), источник: %s",
+                user_id, username or "-", source or "без метки")
+
+    # Планируем автоворонку дожима (шаги 15 мин, завтра 14:00 МСК, 48 ч)
+    try:
+        from funnel import schedule_user_funnel
+        await schedule_user_funnel(user_id, db_path=FUNNEL_DB_PATH)
+    except Exception:
+        logger.exception("Не удалось запланировать автоворонку для %s", user_id)
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
-    """Приветствие + выдача бесплатного гайда с кнопками покупки."""
+    """Приветствие + выдача бесплатного гайда или меню оплаты."""
     user = message.from_user
     source = _start_source(message)
     try:
@@ -87,8 +156,10 @@ async def cmd_start(message: Message) -> None:
         # Учёт подписчика не должен мешать выдаче гайда.
         logger.exception("Не удалось сохранить подписчика %s", user.id)
 
+    src_low = source.lower()
+
     # Активация 7-дневного бонусного доступа в SPECTR CLUB для покупателей гайда
-    if source.lower().startswith("trial7"):
+    if src_low.startswith("trial7"):
         from trial_club import activate_7day_trial, build_renew_keyboard
         ok, payload = await activate_7day_trial(
             message.bot,
@@ -122,35 +193,31 @@ async def cmd_start(message: Message) -> None:
             )
         return
 
-    if not os.path.exists(PDF_PATH):
-        logger.error("PDF не найден: %s", PDF_PATH)
-        await message.answer(
-            "\u26a0\ufe0f Гайд временно недоступен. Напиши нам — отправим вручную."
-        )
+    # Прямой вход с кнопки «21-дневный протокол — 1990₽» в канале
+    if src_low.startswith("buy") or src_low in ("protocol", "guide_full", "club", "tariffs", "pay"):
+        await _send_buy_offer(message, user.id)
+        try:
+            from funnel import schedule_user_funnel
+            await schedule_user_funnel(user.id, db_path=FUNNEL_DB_PATH)
+        except Exception:
+            logger.exception("Не удалось запланировать автоворонку для %s", user.id)
         return
 
-    first_name = (user.first_name or "").strip() or "друг"
-    await message.answer(
-        f"Привет, {first_name}! 🧠\n\n"
-        "Твой доступ к протоколу <b>SpectrMind</b> открыт.\n"
-        "Скачивай PDF-руководство ниже 👇",
-        parse_mode="HTML",
-    )
-    await message.answer_document(
-        document=FSInputFile(PDF_PATH, filename="SPECTR_Prefrontal_Protocol.pdf"),
-        caption=LEAD_MAGNET_CAPTION,
-        reply_markup=build_welcome_keyboard(),
-        parse_mode="HTML",
-    )
-    logger.info("Гайд выдан пользователю %s (@%s), источник: %s",
-                user.id, user.username or "-", source or "без метки")
+    await _send_free_guide(message, user, source=source)
 
-    # Планируем автоворонку дожима (шаги 15 мин, завтра 14:00 МСК, 48 ч)
-    try:
-        from funnel import schedule_user_funnel
-        await schedule_user_funnel(user.id, db_path=FUNNEL_DB_PATH)
-    except Exception:
-        logger.exception("Не удалось запланировать автоворонку для %s", user.id)
+
+@router.message(Command("buy", "tariffs", "protocol"))
+async def cmd_buy(message: Message) -> None:
+    """Показать экран покупки полного 21-дневного курса и подписки на клуб."""
+    await _send_buy_offer(message, message.from_user.id)
+
+
+@router.callback_query(F.data == "get_free_guide")
+async def cb_get_free_guide(callback: CallbackQuery) -> None:
+    """Выдача бесплатного PDF по кнопке из меню покупки."""
+    await callback.answer()
+    if callback.message:
+        await _send_free_guide(callback.message, callback.from_user, source="buy_free_sample")
 
 
 @router.message(Command("funnel"))

@@ -396,7 +396,7 @@ async def main() -> int:
     print("\n14. CTA buttons and rotation")
     kb = sched.build_keyboard(with_pay_buttons=True)
     kb_urls = [btn.url for row in kb.inline_keyboard for btn in row]
-    check("CTA keyboard leads to the bot", config.BOT_LINK in kb_urls)
+    check("CTA keyboard leads to the bot buy flow", f"{config.BOT_LINK}?start=buy" in kb_urls)
     check("free-channel invite is off by default",
           config.CHANNEL_LINK not in kb_urls and config.SHOW_CHANNEL_BUTTON is False)
 
@@ -477,6 +477,30 @@ async def main() -> int:
         await handlers_module.cmd_start(FakeMessage())
         check("повторный /start не дублирует подписчика",
               await database.get_subscriber_count(db_file) == 1)
+
+        # ?start=ig оставляет только 1 кнопку канала под бесплатным гайдом
+        ig_msg = FakeMessage(text="/start ig")
+        await handlers_module.cmd_start(ig_msg)
+        ig_rows = ig_msg.documents[0]["reply_markup"].inline_keyboard
+        check("по ?start=ig под гайдом только кнопка канала", len(ig_rows) == 1)
+
+        # ?start=buy и /buy открывают меню покупки с кнопками оплаты
+        buy_msg = FakeMessage(text="/start buy")
+        await handlers_module.cmd_start(buy_msg)
+        buy_kb = buy_msg.answers[0]["reply_markup"].inline_keyboard
+        buy_labels = [row[0].text for row in buy_kb]
+        check("по ?start=buy не шлёт сразу PDF, а открывает оффер", not buy_msg.documents and len(buy_msg.answers) == 1)
+        check("в меню ?start=buy есть кнопка оплаты полного курса",
+              any("1990" in lbl or "1 990" in lbl for lbl in buy_labels))
+        check("в меню ?start=buy есть кнопка подписки в клуб",
+              any("SPECTR CLUB" in lbl for lbl in buy_labels))
+        check("в меню ?start=buy есть кнопка бесплатного мини-гайда",
+              any(row[0].callback_data == "get_free_guide" for row in buy_kb))
+
+        cmd_buy_msg = FakeMessage(text="/buy")
+        await handlers_module.cmd_buy(cmd_buy_msg)
+        check("команда /buy открывает меню покупки",
+              len(cmd_buy_msg.answers) == 1 and cmd_buy_msg.answers[0]["reply_markup"] is not None)
 
         # Отсутствующий PDF не должен ронять бота
         handlers_module.PDF_PATH = os.path.join(STATE_DIR, "нет-такого.pdf")

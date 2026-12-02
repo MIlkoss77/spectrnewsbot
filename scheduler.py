@@ -26,7 +26,7 @@ from config import (
     get_cta_text,
 )
 from content.generator import PollPost, generate_for_premium_slot, generate_for_slot
-from content.html_formatter import _balance_tags, format_post_html, split_post_for_photo
+from content.html_formatter import format_post_html, split_post_for_photo
 from content.image_generator import generate_post_image
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ def build_keyboard(with_pay_buttons: bool) -> InlineKeyboardMarkup | None:
         guide_label = "\U0001f9e0 21-дневный протокол"
         if NEUROGUIDE_PRICE:
             guide_label += f" — {NEUROGUIDE_PRICE}"
-        rows.append([InlineKeyboardButton(text=guide_label, url=BOT_LINK)])
+        rows.append([InlineKeyboardButton(text=guide_label, url=f"{BOT_LINK}?start=buy")])
 
         if SHOW_DIRECT_PAY_BUTTONS and PAID_CHANNEL_LINK:
             channel_label = "\U0001f512 Канал — оплатить"

@@ -3,6 +3,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.types import BotCommand
 
 from config import (
     BOT_TOKEN, CHANNEL_ID, DB_PATH, FUNNEL_DB_PATH, POST_TIMES, PROXY_URL, PREMIUM_CHANNEL_ID,
@@ -74,6 +75,15 @@ async def main() -> None:
             logger.exception("Startup post failed")
     else:
         logger.info("Startup post disabled (STARTUP_POST=false)")
+
+    try:
+        await bot.set_my_commands([
+            BotCommand(command="buy", description="Полный 21-дневный протокол (1 990 ₽) и Клуб"),
+            BotCommand(command="start", description="Получить бесплатный PDF-гайд"),
+            BotCommand(command="help", description="Помощь и список команд"),
+        ])
+    except Exception:
+        logger.warning("Не удалось зарегистрировать меню команд бота")
 
     try:
         await dp.start_polling(bot)
