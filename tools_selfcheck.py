@@ -461,15 +461,15 @@ async def main() -> int:
     try:
         await database.init_db(db_file)
 
-        message = FakeMessage()
-        await handlers_module.cmd_start(message)
-
-        check("гайд отправлен документом", len(message.documents) == 1)
-        check("есть приветствие перед гайдом", len(message.answers) == 1)
-        check("подпись гайда упоминает протокол",
-              "Управление префронтальной корой" in (message.documents[0].get("caption") or ""))
-        check("к гайду прикреплены кнопки",
-              message.documents[0].get("reply_markup") is not None)
+        # Голый /start без метки по умолчанию сразу открывает сценарий /buy
+        default_msg = FakeMessage()
+        await handlers_module.cmd_start(default_msg)
+        default_kb = default_msg.answers[0]["reply_markup"].inline_keyboard
+        default_labels = [row[0].text for row in default_kb]
+        check("голый /start по умолчанию открывает оффер /buy",
+              not default_msg.documents and len(default_msg.answers) == 1)
+        check("на старте по умолчанию есть кнопка полного курса 1990",
+              any("1990" in lbl or "1 990" in lbl for lbl in default_labels))
         check("подписчик записан в базу",
               await database.get_subscriber_count(db_file) == 1)
 
@@ -478,9 +478,15 @@ async def main() -> int:
         check("повторный /start не дублирует подписчика",
               await database.get_subscriber_count(db_file) == 1)
 
-        # ?start=ig оставляет только 1 кнопку канала под бесплатным гайдом
+        # ?start=ig выдаёт бесплатный PDF-гайд и 1 кнопку канала
         ig_msg = FakeMessage(text="/start ig")
         await handlers_module.cmd_start(ig_msg)
+        check("гайд отправлен документом по ?start=ig", len(ig_msg.documents) == 1)
+        check("есть приветствие перед гайдом", len(ig_msg.answers) == 1)
+        check("подпись гайда упоминает протокол",
+              "Управление префронтальной корой" in (ig_msg.documents[0].get("caption") or ""))
+        check("к гайду прикреплены кнопки",
+              ig_msg.documents[0].get("reply_markup") is not None)
         ig_rows = ig_msg.documents[0]["reply_markup"].inline_keyboard
         check("по ?start=ig под гайдом только кнопка канала", len(ig_rows) == 1)
 
@@ -502,9 +508,9 @@ async def main() -> int:
         check("команда /buy открывает меню покупки",
               len(cmd_buy_msg.answers) == 1 and cmd_buy_msg.answers[0]["reply_markup"] is not None)
 
-        # Отсутствующий PDF не должен ронять бота
+        # Отсутствующий PDF не должен ронять бота при выдаче лид-магнита
         handlers_module.PDF_PATH = os.path.join(STATE_DIR, "нет-такого.pdf")
-        broken = FakeMessage()
+        broken = FakeMessage(text="/start ig")
         await handlers_module.cmd_start(broken)
         check("без PDF бот отвечает и не падает",
               len(broken.answers) == 1 and not broken.documents)

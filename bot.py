@@ -3,7 +3,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.aiohttp import AiohttpSession
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, MenuButtonCommands
 
 from config import (
     BOT_TOKEN, CHANNEL_ID, DB_PATH, FUNNEL_DB_PATH, POST_TIMES, PROXY_URL, PREMIUM_CHANNEL_ID,
@@ -79,9 +79,11 @@ async def main() -> None:
     try:
         await bot.set_my_commands([
             BotCommand(command="buy", description="Полный 21-дневный протокол (1 990 ₽) и Клуб"),
-            BotCommand(command="start", description="Получить бесплатный PDF-гайд"),
+            BotCommand(command="free", description="Скачать бесплатный 6-стр. PDF-гайд"),
+            BotCommand(command="start", description="Главное меню"),
             BotCommand(command="help", description="Помощь и список команд"),
         ])
+        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
     except Exception:
         logger.warning("Не удалось зарегистрировать меню команд бота")
 

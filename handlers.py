@@ -82,8 +82,9 @@ BUY_OFFER_TEXT = (
     "<b>2️⃣ Закрытый клуб SPECTR CLUB — 990 ₽/мес</b>\n"
     "• Ежедневные утренние микро-протоколы в 8:00, разборы исследований и поддержка комьюнити\n\n"
     "<i>Сразу после оплаты через Robokassa материалы придут на указанный email, "
-    "а ссылка в закрытый клуб активируется автоматически.</i>\n\n"
-    "Выбирай формат по кнопке ниже 👇"
+    "а ссылка в закрытый клуб активируется автоматически.\n"
+    "Нужен сначала бесплатный 6-страничный мини-гайд? Нажми кнопку ниже.</i>\n\n"
+    "Выбирай формат 👇"
 )
 
 
@@ -193,8 +194,9 @@ async def cmd_start(message: Message) -> None:
             )
         return
 
-    # Прямой вход с кнопки «21-дневный протокол — 1990₽» в канале
-    if src_low.startswith("buy") or src_low in ("protocol", "guide_full", "club", "tariffs", "pay"):
+    # По умолчанию (голый /start без метки или ?start=buy) сразу ведём в сценарий /buy,
+    # чтобы любой переход из канала или поиска сразу видел покупку 21-дневного протокола и клуба.
+    if not src_low or src_low.startswith("buy") or src_low in ("protocol", "guide_full", "club", "tariffs", "pay"):
         await _send_buy_offer(message, user.id)
         try:
             from funnel import schedule_user_funnel
@@ -210,6 +212,12 @@ async def cmd_start(message: Message) -> None:
 async def cmd_buy(message: Message) -> None:
     """Показать экран покупки полного 21-дневного курса и подписки на клуб."""
     await _send_buy_offer(message, message.from_user.id)
+
+
+@router.message(Command("free", "guide"))
+async def cmd_free_guide(message: Message) -> None:
+    """Выдача бесплатного PDF-протокола по команде."""
+    await _send_free_guide(message, message.from_user, source="free_cmd")
 
 
 @router.callback_query(F.data == "get_free_guide")
