@@ -12,7 +12,7 @@ import logging
 from typing import Dict, List, Tuple, Optional
 import httpx
 
-from config import OPENROUTER_API_KEY, PROXY_URL
+from config import OPENROUTER_API_KEY, OPENROUTER_MODEL, PROXY_URL
 from content.generator import _has_foreign_script
 from carousel_tool.spectr_carousel_generator import SpectrCarouselGenerator
 
@@ -221,21 +221,21 @@ SYSTEM_PROMPT = """Ты — ведущий научный редактор пр�
 7. На слайде 5 ВСЕГДА веди на реальный гайд «Нейро-Стек: Управление ПФК» и кодовое слово НЕЙРО.
 8. СТРОЖАЙШЕ 100% РУССКИЙ ЯЗЫК (никаких китайских иероглифов и лишних английских слов вроде 'dossier', 'archive', 'vol.', 'clinic').
 9. ЗАПРЕЩЕНО писать «ссылка в шапке профиля» на слайдах и в описании. Воронка работает ТОЛЬКО через кодовое слово НЕЙРО в комментариях или Директ.
-10. ОТВЕТЬ ТОЛЬКО ВАЛИДНЫМ JSON БЕЗ ЛИШНЕГО ТЕКСТА."""
+10. Пример JSON выше показывает ТОЛЬКО формат полей — НЕ копируй тему про кофе, а пиши сценарий строго по теме пользователя. Внутри строк JSON используй только кавычки «ёлочки» (не ставь двойные прямые кавычки внутри текста). ОТВЕТЬ ТОЛЬКО ВАЛИДНЫМ JSON БЕЗ ЛИШНЕГО ТЕКСТА."""
 
 
 def clean_russian_text(obj):
     """Рекурсивно заменяет случайные английские слова на правильный русский язык."""
     if isinstance(obj, str):
         replacements = [
-            (r"(?i)\bsoviet archives\b", "архивы СССР"),
-            (r"(?i)\bsoviet archive\b", "архив СССР"),
-            (r"(?i)\bsoviet\b", "советский"),
+            (r"(?i)\bsoviet archives\b", "научные архивы"),
+            (r"(?i)\bsoviet archive\b", "научный архив"),
+            (r"(?i)\bsoviet\b", "научный"),
             (r"(?i)\barchives\b", "архивы"),
             (r"(?i)\barchive\b", "архив"),
-            (r"(?i)\bneuro-dossier\b", "нейро-досье"),
-            (r"(?i)\bdossier\b", "досье"),
-            (r"(?i)\bclinical archive\b", "клинический архив"),
+            (r"(?i)\bneuro-dossier\b", "нейро-разбор"),
+            (r"(?i)\bdossier\b", "разбор"),
+            (r"(?i)\bclinical archive\b", "лаборатория мозга"),
             (r"(?i)\bclinical\b", "клинический"),
             (r"(?i)\bspectr lab\b", "лаборатория"),
             (r"(?i)\bvol\.\s*", "выпуск №"),
@@ -374,9 +374,113 @@ def normalize_deck(deck: Dict, topic_title: str) -> Dict:
     return deck
 
 
+def _parse_carousel_json(raw_content: str) -> Optional[Dict]:
+    """Извлекает и мягко парсит JSON из ответа LLM (в т.ч. с markdown или trailing commas)."""
+    if not raw_content:
+        return None
+    cleaned = re.sub(r"^```(?:json)?", "", raw_content.strip(), flags=re.MULTILINE)
+    cleaned = re.sub(r"```$", "", cleaned.strip(), flags=re.MULTILINE).strip()
+
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end > start:
+        cleaned = cleaned[start : end + 1]
+
+    cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    try:
+        parsed = json.loads(cleaned, strict=False)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
 def _get_fallback_deck(topic_info: Dict[str, str]) -> Dict:
-    """Резервный высококачественный шаблон карусели, если API недоступен."""
-    t_title = topic_info.get("title", "Почему кофе с утра выключает мозг в 14:00")
+    """Резервный шаблон карусели, если API недоступен (сохраняет заданную тему)."""
+    t_title = (topic_info.get("title") or "").strip()
+    if not t_title or "кофе" in t_title.lower():
+        t_title = t_title or "Почему кофе с утра выключает мозг в 14:00"
+        return {
+            "topic": t_title,
+            "meta": {
+                "issue_code": "ВЫПУСК №09 // НЕЙРО-РАЗБОР",
+                "classification": "ЛАБОРАТОРИЯ МОЗГА",
+            },
+            "slides": [
+                {
+                    "type": "cover",
+                    "badge": str(topic_info.get("category", "НЕЙРОБИОЛОГИЯ // РАЗБОР")).replace("*", ""),
+                    "title": "ПОЧЕМУ КОФЕ С УТРА *ВЫКЛЮЧАЕТ* МОЗГ В 14:00",
+                    "subtitle": "Механизм аденозиновой лавины и простой сдвиг на 90 минут, меняющий уровень энергии.",
+                    "bg_image": "carousel_tool/assets/cyan_brain_bg.jpg",
+                },
+                {
+                    "type": "content",
+                    "badge": "ФАКТ №01 // БИОХИМИЯ СПАДА",
+                    "title": "АДЕНОЗИНОВАЯ ЛОВУШКА: КУДА *ИСЧЕЗАЕТ* ФОКУС ПОСЛЕ ОБЕДА",
+                    "body": "Префронтальная кора потребляет до *25% всей глюкозы* тела. Кофеин не даёт новую энергию — он лишь временно заклеивает рецепторы усталости.\n\nКогда действие стимулятора падает, накопленный аденозин *обрушивается* на кору лавиной.",
+                    "metrics": [
+                        {"value": "90 МИН", "label": "Окно очистки аденозина"},
+                        {"value": "-32%", "label": "Падение рабочей памяти"},
+                        {"value": "+180%", "label": "Скачок кортизола"},
+                    ],
+                    "callout": "ФАКТ: Кофе сразу после сна тормозит очистку ночного аденозина и провоцирует дневной провал.",
+                },
+                {
+                    "type": "content",
+                    "badge": "ФАКТ №02 // ФИЗИОЛОГИЯ",
+                    "title": "ФОТОННЫЙ ЯКОРЬ И *СИНХРОНИЗАЦИЯ* КОРЫ",
+                    "body": "В исследованиях хронобиологии (Stanford) первые 10 минут дневного света запускают естественный пик бодрости без стимуляторов.\n\nКофе через 90 минут даёт ровный фокус на *4–5 часов* без тревоги и вечерней бессонницы.",
+                    "metrics": [
+                        {"value": "10 МИН", "label": "Дневной свет с утра"},
+                        {"value": "+4 ЧАСА", "label": "Ровный фокус без краша"},
+                    ],
+                    "callout": "МЕХАНИЗМ: Свет на сетчатке запускает супрахиазматическое ядро и точный таймер сна на вечер.",
+                },
+                {
+                    "type": "protocol",
+                    "badge": "ПРАКТИКА // 3 РЫЧАГА",
+                    "title": "3 ШАГА ЗАЩИТЫ *ФОКУСА* БЕЗ ОТКАТА",
+                    "steps": [
+                        {
+                            "code": "01 // ВОДА",
+                            "heading": "400 мл воды с щепоткой соли",
+                            "text": "Быстро убирает утреннее сгущение крови и восстанавливает *приток* к префронтальной коре.",
+                        },
+                        {
+                            "code": "02 // СВЕТ",
+                            "heading": "10 минут дневного света без стекла",
+                            "text": "Естественные фотоны гасят остаточный *мелатонин* и задают циркадный ритм.",
+                        },
+                        {
+                            "code": "03 // ПАУЗА",
+                            "heading": "Первая чашка кофе через 90 минут",
+                            "text": "Мозг сам вычищает ночной аденозин — и *энергия* держится ровно до вечера.",
+                        },
+                    ],
+                },
+                {
+                    "type": "cta",
+                    "badge": "БЕСПЛАТНЫЙ ПРОТОКОЛ В TELEGRAM",
+                    "title": "ЗАБЕРИ ПОЛНЫЙ НЕЙРО-ПРОТОКОЛ В НАШЕМ *TELEGRAM-БОТЕ*",
+                    "body": "Мы упаковали схему управления префронтальной корой, дофаминовый сброс и вечерний чек-лист сна в закрытый 6-страничный PDF-файл.",
+                    "lead_magnet_title": "Гайд «Нейро-Стек: Управление ПФК»",
+                    "cta_button": "ПИШИ «НЕЙРО» В КОММЕНТАРИИ ->",
+                    "footer_note": "Напиши кодовое слово *НЕЙРО* в комментарии или в Директ — бот @spectrnewsbot пришлет прямую ссылку на PDF за 5 секунд.",
+                },
+            ],
+            "caption": (
+                "🧠 ПОЧЕМУ КОФЕ С УТРА ВЫКЛЮЧАЕТ МОЗГ В 14:00?\n\n"
+                "Ты пьёшь эспрессо сразу после подъёма, чтобы включиться — НО кофеин лишь временно заклеивает рецепторы усталости. "
+                "ПОЭТОМУ к двум часам дня весь накопленный аденозин бьёт по префронтальной коре разом.\n\n"
+                "📌 Листай карусель — там точная схема на 3 шага.\n\n"
+                "🎁 Полный 6-страничный PDF «Нейро-Стек: Управление префронтальной корой» уже ждёт в Telegram.\n\n"
+                "👉 Пиши слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на выдачу за 5 секунд!\n\n"
+                "#нейробиология #мозг #фокус #дофамин #сон #биохакинг #продуктивность"
+            ),
+        }
+
+    # Нейтральный шаблон с сохранением кастомной темы пользователя, если OpenRouter недоступен
+    short_title = t_title[:48].strip()
     return {
         "topic": t_title,
         "meta": {
@@ -387,52 +491,52 @@ def _get_fallback_deck(topic_info: Dict[str, str]) -> Dict:
             {
                 "type": "cover",
                 "badge": str(topic_info.get("category", "НЕЙРОБИОЛОГИЯ // РАЗБОР")).replace("*", ""),
-                "title": "ПОЧЕМУ КОФЕ С УТРА *ВЫКЛЮЧАЕТ* МОЗГ В 14:00",
-                "subtitle": "Механизм аденозиновой лавины и простой сдвиг на 90 минут, меняющий уровень энергии.",
+                "title": f"{short_title.upper()}: *МЕХАНИЗМ* И ВЛИЯНИЕ НА МОЗГ",
+                "subtitle": f"Как фактор «{short_title}» меняет состояние префронтальной коры, сосудов и ясность мышления.",
                 "bg_image": "carousel_tool/assets/cyan_brain_bg.jpg",
             },
             {
                 "type": "content",
-                "badge": "ФАКТ №01 // БИОХИМИЯ СПАДА",
-                "title": "АДЕНОЗИНОВАЯ ЛОВУШКА: КУДА *ИСЧЕЗАЕТ* ФОКУС ПОСЛЕ ОБЕДА",
-                "body": "Префронтальная кора потребляет до *25% всей глюкозы* тела. Кофеин не даёт новую энергию — он лишь временно заклеивает рецепторы усталости.\n\nКогда действие стимулятора падает, накопленный аденозин *обрушивается* на кору лавиной.",
+                "badge": "ФАКТ №01 // БИОХИМИЯ",
+                "title": f"КАК «{short_title.upper()}» *ПЕРЕКЛЮЧАЕТ* НЕЙРОНЫ",
+                "body": f"Мозг потребляет до *25% всей энергии* тела, поэтому любые сдвиги по теме «{short_title}» сразу бьют по скорости синапсов и работе префронтальной коры.\n\nВместо очевидных симптомов человек сначала теряет устойчивость фокуса и *глубину* восстановления.",
                 "metrics": [
-                    {"value": "90 МИН", "label": "Окно очистки аденозина"},
-                    {"value": "-32%", "label": "Падение рабочей памяти"},
-                    {"value": "+180%", "label": "Скачок кортизола"},
+                    {"value": "25%", "label": "Доля энергии коры"},
+                    {"value": "-30%", "label": "Спад фокуса при сбое"},
+                    {"value": "90 МИН", "label": "Ультрадианный цикл"},
                 ],
-                "callout": "ФАКТ: Кофе сразу после сна тормозит очистку ночного аденозина и провоцирует дневной провал.",
+                "callout": f"ФАКТ: Система «{short_title}» напрямую связана с регуляцией сосудистого тонуса и когнитивным резервом.",
             },
             {
                 "type": "content",
                 "badge": "ФАКТ №02 // ФИЗИОЛОГИЯ",
-                "title": "ФОТОННЫЙ ЯКОРЬ И *СИНХРОНИЗАЦИЯ* КОРЫ",
-                "body": "В исследованиях хронобиологии (Stanford) первые 10 минут дневного света запускают естественный пик бодрости без стимуляторов.\n\nКофе через 90 минут даёт ровный фокус на *4–5 часов* без тревоги и вечерней бессонницы.",
+                "title": "ПОЧЕМУ *ТОЧЕЧНЫЕ РЫЧАГИ* ВАЖНЕЕ ДОГАДОК",
+                "body": "В современной нейрофизиологии ключевую роль играет не разовый импульс, а синхронизация циркадных ритмов, сосудистого кровотока и метаболизма.\n\nКоррекция режима восстанавливает *пластичность* синапсов без перегруза нервной системы.",
                 "metrics": [
-                    {"value": "10 МИН", "label": "Дневной свет с утра"},
-                    {"value": "+4 ЧАСА", "label": "Ровный фокус без краша"},
+                    {"value": "120 СЕК", "label": "Запуск тонуса вагуса"},
+                    {"value": "7–8 Ч", "label": "Окно очищения коры"},
                 ],
-                "callout": "МЕХАНИЗМ: Свет на сетчатке запускает супрахиазматическое ядро и точный таймер сна на вечер.",
+                "callout": "МЕХАНИЗМ: Стабилизация нервной системы снижает фоновый кортизол и защищает память от выгорания.",
             },
             {
                 "type": "protocol",
                 "badge": "ПРАКТИКА // 3 РЫЧАГА",
-                "title": "3 ШАГА ЗАЩИТЫ *ФОКУСА* БЕЗ ОТКАТА",
+                "title": "3 БАЗОВЫХ *РЫЧАГА* ЗАЩИТЫ МОЗГА",
                 "steps": [
                     {
-                        "code": "01 // ВОДА",
-                        "heading": "400 мл воды с щепоткой соли",
-                        "text": "Быстро убирает утреннее сгущение крови и восстанавливает *приток* к префронтальной коре.",
+                        "code": "01 // СВЕТ",
+                        "heading": "10 минут утреннего неба до экрана",
+                        "text": "Синхронизирует внутренние часы и убирает фоновый *кортизоловый* перекос.",
                     },
                     {
-                        "code": "02 // СВЕТ",
-                        "heading": "10 минут дневного света без стекла",
-                        "text": "Естественные фотоны гасят остаточный *мелатонин* и задают циркадный ритм.",
+                        "code": "02 // ДЫХАНИЕ",
+                        "heading": "Двойной физиологический вздох",
+                        "text": "Быстро тормозит симпатическую перегрузку и улучшает *кровоток* капилляров коры.",
                     },
                     {
-                        "code": "03 // ПАУЗА",
-                        "heading": "Первая чашка кофе через 90 минут",
-                        "text": "Мозг сам вычищает ночной аденозин — и *энергия* держится ровно до вечера.",
+                        "code": "03 // РИТМ",
+                        "heading": "Стабильное окно сна при 18–19°C",
+                        "text": "Даёт глимфатической системе вывести метаболический *мусор* без ночных сбоев.",
                     },
                 ],
             },
@@ -447,10 +551,10 @@ def _get_fallback_deck(topic_info: Dict[str, str]) -> Dict:
             },
         ],
         "caption": (
-            "🧠 ПОЧЕМУ КОФЕ С УТРА ВЫКЛЮЧАЕТ МОЗГ В 14:00?\n\n"
-            "Ты пьёшь эспрессо сразу после подъёма, чтобы включиться — НО кофеин лишь временно заклеивает рецепторы усталости. "
-            "ПОЭТОМУ к двум часам дня весь накопленный аденозин бьёт по префронтальной коре разом.\n\n"
-            "📌 Листай карусель — там точная схема на 3 шага.\n\n"
+            f"🧠 {t_title.upper()}\n\n"
+            f"Большинство даже не замечает, как тема «{short_title}» напрямую бьёт по сосудам, вниманию и ясности головы — "
+            "пока фокус не начинает рассыпаться к середине дня.\n\n"
+            "📌 Листай карусель — там физиология и 3 понятных рычага без воды.\n\n"
             "🎁 Полный 6-страничный PDF «Нейро-Стек: Управление префронтальной корой» уже ждёт в Telegram.\n\n"
             "👉 Пиши слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на выдачу за 5 секунд!\n\n"
             "#нейробиология #мозг #фокус #дофамин #сон #биохакинг #продуктивность"
@@ -468,61 +572,87 @@ async def generate_carousel_deck(custom_topic: Optional[str] = None) -> Tuple[Di
         topic_info = {
             "title": custom_topic.strip(),
             "category": "НЕЙРОБИОЛОГИЯ // РАЗБОР",
-            "focus": custom_topic.strip(),
+            "focus": f"Биохимия, физиология мозга и доказательная наука по теме «{custom_topic.strip()}»",
         }
     else:
         topic_info = get_next_carousel_topic()
 
     topic_title = topic_info["title"]
     user_prompt = (
-        f"Тема карусели: «{topic_title}»\n"
+        f"ТЕМА КАРУСЕЛИ (ПИШИ СТРОГО ПРО ЭТУ ТЕМУ): «{topic_title}»\n"
         f"Категория: {topic_info.get('category', 'НЕЙРОБИОЛОГИЯ // РАЗБОР')}\n"
         f"Ключевой фокус: {topic_info.get('focus', '')}\n\n"
-        f"Сгенерируй полный JSON из 5 слайдов без капитанских советов и без советской тематики: "
+        f"ВАЖНО: Не копируй пример про кофе из системного промпта — раскрой именно тему «{topic_title}».\n"
+        f"Сгенерируй полный валидный JSON из 5 слайдов без капитанских советов и без советской тематики: "
         f"cover, content (факт 1 с 3 короткими метриками), content (факт 2 с 2 короткими метриками), "
-        f"protocol (3 конкретных биохимических/поведенческих шага с кодами '01 // ТЕГ'), cta (оффер на гайд в боте)."
+        f"protocol (3 конкретных биохимических/поведенческих шага по теме с кодами '01 // ТЕГ'), cta (оффер на гайд в боте)."
     )
 
     deck_data = None
     post_caption = ""
 
     if OPENROUTER_API_KEY:
-        try:
-            model = "meta-llama/llama-3.3-70b-instruct"
-            headers = {
-                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-                "HTTP-Referer": "https://spectrmind.ru",
-                "X-Title": "SpectrMind Carousel Generator",
-            }
-            client_kwargs = {"timeout": 45.0}
-            if PROXY_URL:
-                client_kwargs["proxy"] = PROXY_URL
+        models = list(dict.fromkeys(
+            m for m in (OPENROUTER_MODEL, "meta-llama/llama-3.3-70b-instruct") if m
+        ))
+        headers = {
+            "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+            "HTTP-Referer": "https://spectrmind.ru",
+            "X-Title": "SpectrMind Carousel Generator",
+        }
+        client_kwargs = {"timeout": 45.0}
+        if PROXY_URL:
+            client_kwargs["proxy"] = PROXY_URL
 
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                resp = await client.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers=headers,
-                    json={
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            for model in models:
+                use_json_format = True
+                for attempt in range(2):
+                    payload = {
                         "model": model,
                         "messages": [
                             {"role": "system", "content": SYSTEM_PROMPT},
                             {"role": "user", "content": user_prompt},
                         ],
-                        "temperature": 0.6,
-                        "max_tokens": 2000,
-                    },
-                )
-                if resp.status_code == 200:
-                    raw_content = resp.json()["choices"][0]["message"]["content"]
-                    if raw_content and not _has_foreign_script(raw_content):
-                        cleaned = re.sub(r"^```(?:json)?", "", raw_content.strip(), flags=re.MULTILINE)
-                        cleaned = re.sub(r"```$", "", cleaned.strip(), flags=re.MULTILINE).strip()
-                        parsed = json.loads(cleaned)
-                        if "slides" in parsed and len(parsed["slides"]) >= 4:
+                        "temperature": 0.5,
+                        "max_tokens": 2200,
+                    }
+                    if use_json_format:
+                        payload["response_format"] = {"type": "json_object"}
+                    try:
+                        resp = await client.post(
+                            "https://openrouter.ai/api/v1/chat/completions",
+                            headers=headers,
+                            json=payload,
+                        )
+                        if resp.status_code == 400 and use_json_format:
+                            use_json_format = False
+                            payload.pop("response_format", None)
+                            resp = await client.post(
+                                "https://openrouter.ai/api/v1/chat/completions",
+                                headers=headers,
+                                json=payload,
+                            )
+                        if resp.status_code != 200:
+                            logger.warning("Carousel API %s HTTP %d: %s", model, resp.status_code, resp.text[:160])
+                            break
+
+                        choices = resp.json().get("choices") or []
+                        raw_content = choices[0].get("message", {}).get("content", "") if choices else ""
+                        if not raw_content or _has_foreign_script(raw_content):
+                            logger.warning("Carousel %s empty or leaked CJK (attempt %d)", model, attempt + 1)
+                            continue
+
+                        parsed = _parse_carousel_json(raw_content)
+                        if parsed and isinstance(parsed.get("slides"), list) and len(parsed["slides"]) >= 4:
                             deck_data = parsed
-                            post_caption = parsed.get("caption", "")
-        except Exception as e:
-            logger.warning("LLM carousel generation failed: %s", e)
+                            post_caption = parsed.get("caption", "") or ""
+                            break
+                        logger.warning("Carousel %s returned invalid JSON/slides (attempt %d)", model, attempt + 1)
+                    except Exception as e:
+                        logger.warning("LLM carousel generation failed (%s attempt %d): %s", model, attempt + 1, e)
+                if deck_data:
+                    break
 
     if not deck_data:
         deck_data = _get_fallback_deck(topic_info)

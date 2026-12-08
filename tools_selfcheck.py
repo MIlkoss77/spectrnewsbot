@@ -429,6 +429,16 @@ async def main() -> int:
           all("совет" not in t["title"].lower() and "ссср" not in t["title"].lower() for t in carousel_ai.CAROUSEL_TOPICS))
     check("carousel fallback avoids soviet framing",
           "совет" not in str(fb).lower() and "ссср" not in str(fb).lower())
+    fb_chol = carousel_ai._get_fallback_deck({"title": "холестерол"})
+    check("custom topic fallback keeps requested topic instead of coffee",
+          "холестерол" in fb_chol["slides"][0]["title"].lower()
+          and "кофе" not in fb_chol["slides"][0]["title"].lower()
+          and "холестерол" in fb_chol["caption"].lower())
+    parsed_noisy = carousel_ai._parse_carousel_json(
+        'Вот JSON:\n```json\n{"slides": [{"type": "cover",},], "topic": "холестерол",}\n```'
+    )
+    check("carousel json parser handles fences and trailing commas",
+          parsed_noisy is not None and parsed_noisy.get("topic") == "холестерол")
     norm_custom = carousel_ai.normalize_deck({
         "meta": {"issue_code": "ВЫПУСК №11", "classification": "РАЗБОР"},
         "slides": [

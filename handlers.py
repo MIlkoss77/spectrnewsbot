@@ -535,7 +535,7 @@ async def cmd_carousel(message: Message) -> None:
 
     wait_msg = await message.answer(
         "⚡ <b>Генерирую карусель Spectr Mind (Cyan Edition)...</b>\n\n"
-        "<i>Подбираю тему из советского архива нейробиологии, генерирую структуру и рендерю 5 слайдов...</i>",
+        "<i>Подбираю актуальную тему, генерирую структуру и рендерю 5 слайдов...</i>",
         parse_mode="HTML",
     )
 
@@ -560,18 +560,15 @@ async def cmd_carousel(message: Message) -> None:
 
         await message.answer_media_group(media=media_group)
 
-        # 2. Отправляем готовый текст поста для Instagram
+        # 2. Отправляем готовый текст поста для Instagram (сразу чистым текстом для копирования)
         caption_text = caption or (
             f"🧠 {topic_title}\n\n"
             "Листай карусель — там подробная схема из 3 шагов.\n\n"
             "🎁 Забери бесплатный 6-страничный PDF-протокол по управлению префронтальной корой.\n"
             "Пиши слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на выдачу в Telegram!\n\n"
-            "#нейробиология #мозг #сосуды #память #бехтерева #биохакинг #здоровье"
+            "#нейробиология #мозг #фокус #дофамин #сон #биохакинг #продуктивность"
         )
-        await message.answer(
-            f"📋 <b>Текст для описания поста в Instagram (скопируй и выкладывай):</b>\n\n{caption_text}",
-            parse_mode=None,
-        )
+        await message.answer(caption_text, parse_mode=None)
         await wait_msg.delete()
     except Exception as e:
         logger.exception("Carousel generation failed: %s", e)
