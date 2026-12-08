@@ -333,6 +333,14 @@ async def main() -> int:
             "message": {"content": [{"type": "text", "text": "Частичный ответ."}]},
             "finish_reason": "stop"}]}))
         check("list content is joined", (await real_call("m", "p")) == "Частичный ответ.")
+
+        patch_response(FakeResponse(200, {"choices": [{
+            "message": {"content": "Нейроны работают 的 быстро и чётко."},
+            "finish_reason": "stop"}]}))
+        check("CJK/Chinese leak is rejected by API wrapper", await real_call("m", "p") is None)
+        check("foreign script detector catches Chinese", generator._has_foreign_script("Тест 的 тест"))
+        check("foreign script detector allows Russian and Latin",
+              not generator._has_foreign_script("Тест Nature и HRV — всё ок."))
     finally:
         generator.httpx.AsyncClient = real_client
         generator._call_openrouter = real_call
@@ -355,8 +363,12 @@ async def main() -> int:
     check("question extracted", poll.question == "Сколько часов вы спите в среднем?",
           repr(poll.question))
     check("four options extracted", len(poll.options) == 4, str(poll.options))
+    check("numeric range options keep digits",
+          poll.options == ["До 6 часов", "6-7 часов", "7-8 часов", "Больше 9 часов"],
+          str(poll.options))
     check("options have no bullets or emoji",
-          all(not re.match(r"^[-•*\d.\s]", o) for o in poll.options), str(poll.options))
+          all(not re.match(r"^(?:[-–—•*]|\d+[.)]|[\U0001F300-\U0001FAFF\u2600-\u27BF])", o) for o in poll.options),
+          str(poll.options))
     check("invitation line is not an option",
           not any("комментар" in o.lower() for o in poll.options))
     check("intro captured", "базовая функция" in poll.intro)
@@ -366,6 +378,22 @@ async def main() -> int:
     check("malformed poll rejected", broken is None)
     few = generator._parse_poll_text("ВОПРОС: Тест?\n\nВАРИАНТЫ:\nДа\n", "poll")
     check("poll with one option rejected", few is None)
+
+    collapsed_poll = generator._parse_poll_text(
+        "ВОПРОС: Как ты расслабляешься?\n\nВАРИАНТЫ:\nСпорт, Медитация, Сон, Чтение\nПроголосуй прямо сейчас! #восстановление #релаксация",
+        "poll",
+    )
+    check("comma-collapsed poll options are split cleanly",
+          collapsed_poll is not None and len(collapsed_poll.options) == 4,
+          str(collapsed_poll.options if collapsed_poll else None))
+    check("CTA and hashtag line never becomes a poll option",
+          collapsed_poll is not None and not any("#" in o or "голосуй" in o.lower() for o in collapsed_poll.options))
+
+    only_one_and_cta = generator._parse_poll_text(
+        "ВОПРОС: Работает ли?\n\nВАРИАНТЫ:\nДа\nПроголосуй прямо сейчас! #опрос",
+        "poll",
+    )
+    check("single real option + CTA noise line is rejected", only_one_and_cta is None)
     check("question detection rejects short lines",
           not generator._is_question_line("Да"))
     check("question detection accepts a question",
@@ -392,6 +420,35 @@ async def main() -> int:
     bot = FakeBot()
     await sched.send_post(bot, "micro_protocol", GOOD_POST, with_cta=False)
     check("no CTA when not a CTA post", "21-дневный протокол" not in bot.messages[0]["text"])
+
+    print("\n13b. Carousel rebrand & asterisk rendering")
+    from carousel_tool import carousel_ai
+    from carousel_tool.spectr_carousel_generator import SpectrCarouselGenerator
+    fb = carousel_ai._get_fallback_deck({"title": "Тест"})
+    check("carousel topics avoid soviet framing",
+          all("совет" not in t["title"].lower() and "ссср" not in t["title"].lower() for t in carousel_ai.CAROUSEL_TOPICS))
+    check("carousel fallback avoids soviet framing",
+          "совет" not in str(fb).lower() and "ссср" not in str(fb).lower())
+    norm_custom = carousel_ai.normalize_deck({
+        "meta": {"issue_code": "ВЫПУСК №11", "classification": "РАЗБОР"},
+        "slides": [
+            {"type": "cover", "title": "Тест", "subtitle": "Подзаголовок"},
+            {"type": "content", "title": "Факт 1", "body": "Текст"},
+            {"type": "content", "title": "Факт 2", "body": "Текст"},
+            {"type": "protocol", "title": "3 шага", "steps": [
+                {"code": "01 // *ПИТАНИЕ*", "heading": "Диета с *оптимальным* липидным профилем", "text": "Тест *акцента*."},
+                {"code": "02 // ДВИЖЕНИЕ", "heading": "Регулярная *нагрузка*", "text": "Тест."},
+                {"code": "03 // СОН", "heading": "Качественный *сон*", "text": "Тест."},
+            ]},
+            {"type": "cta"},
+        ],
+    }, "Тест")
+    check("normalized slide badges strip stray asterisks",
+          "*" not in norm_custom["slides"][3]["steps"][0]["code"])
+    rendered_files = SpectrCarouselGenerator(theme="cyan").render_deck(
+        norm_custom, output_dir=os.path.join(STATE_DIR, "carousel_rebrand_test")
+    )
+    check("carousel renders all 5 slides cleanly", len(rendered_files) == 5)
 
     print("\n14. CTA buttons and rotation")
     kb = sched.build_keyboard(with_pay_buttons=True)

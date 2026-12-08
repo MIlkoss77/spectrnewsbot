@@ -51,6 +51,16 @@ class PollPost:
         return "\n\n".join(parts)
 
 
+_FOREIGN_SCRIPT_RE = re.compile(
+    r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff]"
+)
+
+
+def _has_foreign_script(text: str) -> bool:
+    """Detect leaked CJK/Japanese/Korean/Arabic characters in Russian output."""
+    return bool(text and _FOREIGN_SCRIPT_RE.search(text))
+
+
 def _clean_text(text: str) -> str:
     """Remove markdown artifacts from generated text.
 
@@ -295,6 +305,11 @@ async def _generate_with_fallback(
                 logger.info("Failed with %s (API error), trying next model", model)
                 break  # API error — move to next model
 
+            if _has_foreign_script(result):
+                logger.warning("Foreign script/CJK detected in %s output (attempt %d), retrying",
+                               model, attempt + 1)
+                continue
+
             if not _is_complete(result, min_words):
                 logger.warning("Incomplete text from %s (attempt %d), retrying",
                                model, attempt + 1)
@@ -317,7 +332,7 @@ async def _generate_with_fallback(
     logger.warning("All models produced imperfect text, falling back to trimmed result")
     for model in models:
         result = await attempt_generation(model)
-        if result and count_words(result) >= min_words:
+        if result and not _has_foreign_script(result) and count_words(result) >= min_words:
             return finish(result, model, note="trimmed")
 
     raise RuntimeError("All models failed to generate content")
@@ -339,10 +354,49 @@ def _is_question_line(line: str) -> bool:
 def _clean_option(line: str) -> str:
     """Turn a generated answer line into a bare poll option."""
     text = line.strip()
-    text = re.sub(r"^[-•*\d.)\s]+", "", text)          # ", -", "*", "1."
+    # Срезаем маркеры списков (-, •, *, 1., 2)), но не ломаем числа вроде «6-7 часов»
+    text = re.sub(r"^(?:(?:[-–—•*]|\d+[.)])\s*)+", "", text)
     text = re.sub(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]+\s*", "", text)  # leading emoji
+    text = re.sub(r"^(?:(?:[-–—•*]|\d+[.)])\s*)+", "", text)
     text = text.strip(" .,;:—-")
     return text
+
+
+_POLL_CTA_NOISE = (
+    "голосуй", "проголосуй", "выбирай", "комментар", "напиши", "подпиш", "делись",
+)
+
+
+def _is_poll_noise_line(line: str) -> bool:
+    """True for trailing hashtags or CTA sentences that must never become options."""
+    low = line.lower()
+    if "#" in line:
+        return True
+    if any(marker in low for marker in _POLL_CTA_NOISE):
+        return True
+    if line.rstrip().endswith("!") and len(line.split()) >= 3:
+        return True
+    return False
+
+
+def _extract_poll_options_from_line(line: str) -> List[str]:
+    """Extract 1 clean option, or split a single-line comma-separated list."""
+    option = _clean_option(line)
+    if not option or _is_poll_noise_line(option):
+        return []
+
+    # Защита от сбоя модели: «Спорт, Медитация, Сон, Чтение» в одной строке
+    if "," in option or ";" in option:
+        parts = [_clean_option(p) for p in re.split(r"[,;]+", option)]
+        parts = [p for p in parts if p and not _is_poll_noise_line(p)]
+        if 2 <= len(parts) <= 4 and all(len(p.split()) <= 4 for p in parts):
+            return parts
+        if len(parts) > 4 or len(option.split()) > 6:
+            return []
+
+    if len(option.split()) > 6:
+        return []
+    return [option]
 
 
 def _parse_poll_text(text: str, content_type: str) -> Optional[PollPost]:
@@ -352,8 +406,8 @@ def _parse_poll_text(text: str, content_type: str) -> Optional[PollPost]:
     ВАРИАНТЫ: and 4 answer lines. Anything that does not fit that shape returns
     None, and the caller falls back to a retry.
     """
-    if POLL_MARKER not in text:
-        logger.warning("Poll output has no %s marker", POLL_MARKER)
+    if POLL_MARKER not in text or _has_foreign_script(text):
+        logger.warning("Poll output invalid (no %s marker or foreign script)", POLL_MARKER)
         return None
 
     body, _, tail = text.partition(POLL_MARKER)
@@ -375,19 +429,26 @@ def _parse_poll_text(text: str, content_type: str) -> Optional[PollPost]:
         return None
 
     options = []
+    seen_opts = set()
     for line in tail.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
-        # Stop at a trailing hashtag line or an invitation to comment
-        if stripped.startswith("#"):
-            break
-        if "комментар" in stripped.lower() and len(stripped.split()) > 4:
-            break
-        option = _clean_option(stripped)
-        if not option or len(option.split()) > 6:
+        if _is_poll_noise_line(stripped):
+            if options:
+                break
             continue
-        options.append(option)
+        extracted = _extract_poll_options_from_line(stripped)
+        if not extracted:
+            continue
+        for opt in extracted:
+            key = opt.lower()
+            if key in seen_opts:
+                continue
+            seen_opts.add(key)
+            options.append(opt)
+            if len(options) == 4:
+                break
         if len(options) == 4:
             break
 
@@ -596,5 +657,9 @@ async def _call_openrouter(model: str, user_prompt: str, system_prompt: str = No
                            model, finish_reason)
             return None
 
-        return _clean_text(content)
+        cleaned = _clean_text(content)
+        if _has_foreign_script(cleaned):
+            logger.warning("OpenRouter %s leaked foreign/CJK characters — rejecting output", model)
+            return None
+        return cleaned
 

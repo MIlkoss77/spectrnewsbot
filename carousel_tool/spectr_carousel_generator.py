@@ -649,11 +649,12 @@ class SpectrCarouselGenerator:
             draw,
             slide_idx=idx,
             total_slides=total,
-            issue_code=meta.get("issue_code", "ВЫПУСК №04 // НЕЙРО-ДОСЬЕ"),
-            classification=meta.get("classification", "КЛИНИЧЕСКИЙ АРХИВ"),
+            issue_code=str(meta.get("issue_code", "ВЫПУСК №04 // НЕЙРО-РАЗБОР")).replace("*", ""),
+            classification=str(meta.get("classification", "ЛАБОРАТОРИЯ МОЗГА")).replace("*", ""),
         )
 
         if badge:
+            badge = badge.replace("*", "")
             f_badge = self._font("mono", 19)
             bw = int(draw.textlength(badge, font=f_badge)) + 32
             bh = 38
@@ -751,8 +752,8 @@ class SpectrCarouselGenerator:
                 max_lbl_h = 20
                 metric_specs = []
                 for m in metrics:
-                    val_str = str(m.get("value", "")).strip()
-                    lbl_str = str(m.get("label", "")).strip().upper()
+                    val_str = str(m.get("value", "")).replace("*", "").strip()
+                    lbl_str = str(m.get("label", "")).replace("*", "").strip().upper()
                     f_val = self._fit_font(draw, val_str, "primary", 38, 22, col_inner_w)
                     lbl_h = self._measure_rich_height(draw, lbl_str, col_inner_w, f_lbl, lbl_lh)
                     max_lbl_h = max(max_lbl_h, lbl_h)
@@ -873,17 +874,29 @@ class SpectrCarouselGenerator:
                 draw.text((sidebar_cx - nw / 2.0, box_top + 40), num_str, font=f_step_num, fill=p["accent"])
 
                 if tag_str:
+                    tag_str = tag_str.replace("*", "")
                     draw.line([(inner_x + 22, box_top + 94), (inner_x + idx_w - 22, box_top + 94)], fill=p["border"], width=1)
                     f_tag_fit = self._fit_font(draw, tag_str, "mono", 14, 10, idx_w - 16)
                     tw = draw.textlength(tag_str, font=f_tag_fit)
                     draw.text((sidebar_cx - tw / 2.0, box_top + 108), tag_str, font=f_tag_fit, fill=p["text_muted"])
 
-                # Контент справа от плашки — никогда не пересекается и не вылезает за край
+                # Контент справа от плашки — поддерживает *акцент* без сырых звёздочек
                 tx = inner_x + idx_w + 26
                 tw_content = inner_w - idx_w - 46
                 heading_str = str(step.get("heading", ""))
-                f_heading_fit = self._fit_font(draw, heading_str, "secondary", 28, 20, tw_content)
-                draw.text((tx, box_top + 22), heading_str, font=f_heading_fit, fill=p["text_main"])
+                heading_plain = heading_str.replace("*", "")
+                f_heading_fit = self._fit_font(draw, heading_plain, "secondary", 28, 18, tw_content)
+                self._draw_rich_paragraph(
+                    draw,
+                    heading_str,
+                    x=tx,
+                    y=box_top + 22,
+                    max_width=tw_content,
+                    font=f_heading_fit,
+                    line_height=34,
+                    default_color=p["text_main"],
+                    accent_color=p["accent"],
+                )
                 self._draw_rich_paragraph(
                     draw,
                     step.get("text", ""),
@@ -935,11 +948,12 @@ class SpectrCarouselGenerator:
             f_mono_b = self._font("mono", 19)
             f_cta_s = self._font("secondary", 24)
             lead_mag = str(slide.get("lead_magnet_title") or slide.get("lead_magnet") or "Гайд «Нейро-Стек: Управление ПФК»").strip()
+            lead_plain = lead_mag.replace("*", "")
             box_inner_w = inner_w - 64
 
             # Подбираем шрифт под заголовок гайда или переносим строки, чтобы никогда не вылезал за рамку
-            f_cta_h = self._fit_font(draw, lead_mag, "primary", 36, 26, box_inner_w)
-            if draw.textlength(lead_mag, font=f_cta_h) <= box_inner_w:
+            f_cta_h = self._fit_font(draw, lead_plain, "primary", 36, 26, box_inner_w)
+            if draw.textlength(lead_plain, font=f_cta_h) <= box_inner_w:
                 lead_h = 46
                 lead_wrapped = False
             else:
@@ -959,29 +973,21 @@ class SpectrCarouselGenerator:
             )
             draw.text(
                 (inner_x + 32, top_y + 22),
-                "БЕСПЛАТНЫЙ ДОСТУП // PDF-ДОСЬЕ (6 СТР.)",
+                "БЕСПЛАТНЫЙ ДОСТУП // PDF-ГАЙД (6 СТР.)",
                 font=f_mono_b,
                 fill=p["accent"],
             )
-            if lead_wrapped:
-                self._draw_rich_paragraph(
-                    draw,
-                    lead_mag,
-                    x=inner_x + 32,
-                    y=top_y + 58,
-                    max_width=box_inner_w,
-                    font=f_cta_h,
-                    line_height=35,
-                    default_color=p["text_main"],
-                    accent_color=p["accent"],
-                )
-            else:
-                draw.text(
-                    (inner_x + 32, top_y + 60),
-                    lead_mag,
-                    font=f_cta_h,
-                    fill=p["text_main"],
-                )
+            self._draw_rich_paragraph(
+                draw,
+                lead_mag,
+                x=inner_x + 32,
+                y=top_y + (58 if lead_wrapped else 60),
+                max_width=box_inner_w,
+                font=f_cta_h,
+                line_height=35,
+                default_color=p["text_main"],
+                accent_color=p["accent"],
+            )
 
             btn_y = top_y + btn_offset_y
             btn_bg = p.get("button_bg", p["accent"])
@@ -990,7 +996,7 @@ class SpectrCarouselGenerator:
                 [inner_x + 32, btn_y, inner_x + inner_w - 32, btn_y + btn_h],
                 fill=btn_bg,
             )
-            btn_text = str(slide.get("cta_button") or slide.get("button_text") or "ПИШИ «НЕЙРО» В КОММЕНТАРИИ ->").strip()
+            btn_text = str(slide.get("cta_button") or slide.get("button_text") or "ПИШИ «НЕЙРО» В КОММЕНТАРИИ ->").replace("*", "").strip()
             f_btn = self._fit_font(draw, btn_text, "mono", 20, 13, inner_w - 88)
             btw = draw.textlength(btn_text, font=f_btn)
             bbox = draw.textbbox((0, 0), btn_text, font=f_btn)
@@ -1046,12 +1052,12 @@ class SpectrCarouselGenerator:
 SAMPLE_DECK = {
     "meta": {
         "issue_code": "ВЫПУСК №07 // ИСТОЩЕНИЕ ПФК",
-        "classification": "КЛИНИЧЕСКИЙ АРХИВ",
+        "classification": "ЛАБОРАТОРИЯ МОЗГА",
     },
     "slides": [
         {
             "type": "cover",
-            "badge": "НЕЙРОБИОЛОГИЯ ВНИМАНИЯ // АРХИВ",
+            "badge": "НЕЙРОБИОЛОГИЯ ВНИМАНИЯ // РАЗБОР",
             "title": "ПОЧЕМУ ТВОЙ МОЗГ *ВЫГОРАЕТ* ДО 12:00 ДНЯ (И ПРИ ЧЕМ ТУТ *НОЛАН*)",
             "subtitle": "Как микро-решения со смартфона сжигают метаболический ресурс префронтальной коры за 40 минут после пробуждения.",
             "bg_image": "carousel_tool/assets/cyan_brain_bg.jpg" if os.path.isfile("carousel_tool/assets/cyan_brain_bg.jpg") else (
@@ -1069,18 +1075,18 @@ SAMPLE_DECK = {
                 {"value": "23 МИН", "label": "Возврат в глубокий фокус"},
                 {"value": "+180%", "label": "Скачок утреннего кортизола"},
             ],
-            "callout": "КЛИНИЧЕСКИЙ ФАКТ: Мозг не отличает выбор фильма на вечер от принятия стратегического финансового решения — цена в АТФ одинакова.",
+            "callout": "ФАКТ: Мозг не отличает выбор фильма на вечер от принятия финансового решения — цена в АТФ одинакова.",
         },
         {
             "type": "content",
             "badge": "ФАКТ №02 // ДОФАМИНОВАЯ ЯМА",
             "title": "ЛОЖНЫЙ СТИМУЛ: КОФЕИН БЛОКИРУЕТ *АДЕНОЗИН*, НО НЕ ДАЕТ ЭНЕРГИЮ",
-            "body": "Двойной эспрессо утром лишь временно заклеивает рецепторы усталости. Когда его действие падает, накопленный аденозин обрушивается на кору лавиной — возникает *туман в голове* и тяга к быстрым углеводам.\n\nВ советской космической медицине эту проблему решали без стимуляторов — через связку *дыхательной гипоксии* и адаптогенов.",
+            "body": "Двойной эспрессо утром лишь временно заклеивает рецепторы усталости. Когда его действие падает, накопленный аденозин обрушивается на кору лавиной — возникает *туман в голове* и тяга к быстрым углеводам.\n\nВ современной хронобиологии (Stanford) это решают без стимуляторов — через *утренний свет* и сдвиг кофеина на 90 минут.",
             "metrics": [
-                {"value": "120 СЕК", "label": "Перезапуск через блуждающий нерв"},
-                {"value": "+530%", "label": "Выброс эндогенного норадреналина"},
+                {"value": "120 СЕК", "label": "Перезапуск через вагус"},
+                {"value": "+250%", "label": "Ровный базовый дофамин"},
             ],
-            "callout": "ИСТОЧНИК: Закрытые протоколы Института мозга (Бехтерева Н.П.) и исследования сверхконцентрации операторов.",
+            "callout": "ИСТОЧНИК: Исследования хронобиологии Stanford и нейрофизиологии коры.",
         },
         {
             "type": "protocol",
