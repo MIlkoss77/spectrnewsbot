@@ -208,7 +208,7 @@ SYSTEM_PROMPT = """Ты — ведущий научный редактор пр�
       "footer_note": "Напиши кодовое слово *НЕЙРО* в комментарии или в Директ — бот @spectrnewsbot мгновенно пришлет прямую ссылку на PDF."
     }
   ],
-  "caption": "Текст описания для Instagram поста (остро, с крючком в 1-й строке, в конце призыв написать НЕЙРО в комментарии или в Директ, БЕЗ фразы 'ссылка в шапке профиля')..."
+  "caption": "🧠 ПОЧЕМУ УТРЕННИЙ КОФЕ ВЫКЛЮЧАЕТ МОЗГ К 14:00?\n\nТы пьёшь эспрессо сразу после подъёма, чтобы быстрее проснуться — НО кофеин не даёт энергии, а лишь временно заклеивает рецепторы усталости. ПОЭТОМУ после обеда весь накопленный за утро аденозин накрывает кору лавиной.\n\n📌 Листай карусель — там реальная биохимия спада и 3 простых сдвига, которые держат ясную голову до вечера.\n\n🎁 Полный 6-страничный PDF «Нейро-Стек: Управление префронтальной корой» уже ждёт в Telegram.\n\n👉 Пиши слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на гайд за 5 секунд!\n\n#нейробиология #мозг #фокус #дофамин #сон #биохакинг #продуктивность"
 }
 
 ВАЖНЕЙШИЕ ПРАВИЛА:
@@ -221,7 +221,8 @@ SYSTEM_PROMPT = """Ты — ведущий научный редактор пр�
 7. На слайде 5 ВСЕГДА веди на реальный гайд «Нейро-Стек: Управление ПФК» и кодовое слово НЕЙРО.
 8. СТРОЖАЙШЕ 100% РУССКИЙ ЯЗЫК (никаких китайских иероглифов и лишних английских слов вроде 'dossier', 'archive', 'vol.', 'clinic').
 9. ЗАПРЕЩЕНО писать «ссылка в шапке профиля» на слайдах и в описании. Воронка работает ТОЛЬКО через кодовое слово НЕЙРО в комментариях или Директ.
-10. Пример JSON выше показывает ТОЛЬКО формат полей — НЕ копируй тему про кофе, а пиши сценарий строго по теме пользователя. Внутри строк JSON используй только кавычки «ёлочки» (не ставь двойные прямые кавычки внутри текста). ОТВЕТЬ ТОЛЬКО ВАЛИДНЫМ JSON БЕЗ ЛИШНЕГО ТЕКСТА."""
+10. Пример JSON выше показывает ТОЛЬКО формат полей — НЕ копируй тему про кофе, а пиши сценарий строго по теме пользователя. Внутри строк JSON используй только кавычки «ёлочки» (не ставь двойные прямые кавычки внутри текста). ОТВЕТЬ ТОЛЬКО ВАЛИДНЫМ JSON БЕЗ ЛИШНЕГО ТЕКСТА.
+11. Для поля "caption" (описание поста в Instagram) ВСЕГДА пиши 500–900 символов на «ты» в 4–6 абзацах с пустыми строками: 1) интригующий хук с эмодзи (🧠), 2) конфликт «привычка → НО → ПОЭТОМУ» с физиологией, 3) призыв листать карусель (📌), 4) оффер на 6-страничный PDF «Нейро-Стек: Управление ПФК» через кодовое слово НЕЙРО в комментарии/Директ (🎁 и 👉), 5) в самом конце 6–8 релевантных хэштегов. Внутри "caption" ЗАПРЕЩЕНЫ звёздочки `*` и «ваша/узнай»."""
 
 
 def clean_russian_text(obj):
@@ -562,6 +563,69 @@ def _get_fallback_deck(topic_info: Dict[str, str]) -> Dict:
     }
 
 
+def _finalize_carousel_caption(deck_data: Dict, topic_title: str, raw_caption: str) -> str:
+    """Гарантирует развёрнутый Instagram-текст с эмодзи, без звёздочек, с CTA и хэштегами."""
+    default_tags = "#нейробиология #мозг #фокус #дофамин #сон #биохакинг #продуктивность"
+    cta_block = (
+        "🎁 Полный 6-страничный PDF «Нейро-Стек: Управление префронтальной корой» уже ждёт в Telegram.\n\n"
+        "👉 Пиши слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на выдачу за 5 секунд!"
+    )
+
+    caption = (raw_caption or "").replace("*", "").replace("`", "").strip()
+    caption = re.sub(r"(?i)ссылка в шапке профиля\s*(?:или\s*)?", "", caption)
+    caption = clean_russian_text(caption)
+
+    has_paragraphs = caption.count("\n") >= 2
+    if not caption or len(caption) < 320 or not has_paragraphs or _has_foreign_script(caption):
+        # Модель выдала короткий рекламный огрызок — собираем живое описание прямо из слайдов
+        slides = deck_data.get("slides") or []
+        s1 = slides[0] if len(slides) > 0 else {}
+        s2 = slides[1] if len(slides) > 1 else {}
+        s3 = slides[2] if len(slides) > 2 else {}
+        s4 = slides[3] if len(slides) > 3 else {}
+
+        headline = (s1.get("title") or topic_title).replace("*", "").strip()
+        subtitle = (s1.get("subtitle") or "").replace("*", "").strip()
+        fact1 = (s2.get("callout") or "").replace("*", "").strip()
+        if not fact1 and s2.get("body"):
+            fact1 = str(s2.get("body")).replace("*", "").split("\n")[0].strip()
+        fact2 = (s3.get("callout") or "").replace("*", "").strip()
+
+        parts = [f"🧠 {headline}"]
+        if subtitle:
+            parts.append(subtitle)
+        mechanism_lines = [line for line in (fact1, fact2) if line]
+        if mechanism_lines:
+            parts.append("⚡ " + "\n".join(mechanism_lines))
+
+        steps = s4.get("steps") or []
+        step_heads = [
+            f"— {str(st.get('heading', '')).replace('*', '').strip()}"
+            for st in steps[:3]
+            if isinstance(st, dict) and st.get("heading")
+        ]
+        if step_heads:
+            parts.append("📌 В карусели разобрали по шагам:\n" + "\n".join(step_heads))
+        else:
+            parts.append("📌 Листай карусель — там механизм и 3 понятных рычага без воды.")
+
+        parts.append(cta_block)
+        parts.append(default_tags)
+        return "\n\n".join(parts)
+
+    # Длинный текст от модели: докручиваем эмодзи, CTA и хэштеги при нехватке
+    if not re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", caption):
+        caption = f"🧠 {caption}"
+
+    if "нейро" not in caption.lower():
+        caption = f"{caption.rstrip()}\n\n{cta_block}"
+
+    if len(re.findall(r"#\w+", caption)) < 3:
+        caption = f"{caption.rstrip()}\n\n{default_tags}"
+
+    return caption
+
+
 async def generate_carousel_deck(custom_topic: Optional[str] = None) -> Tuple[Dict, str, str]:
     """
     Генерирует данные карусели через LLM или fallback-генератор,
@@ -585,7 +649,8 @@ async def generate_carousel_deck(custom_topic: Optional[str] = None) -> Tuple[Di
         f"ВАЖНО: Не копируй пример про кофе из системного промпта — раскрой именно тему «{topic_title}».\n"
         f"Сгенерируй полный валидный JSON из 5 слайдов без капитанских советов и без советской тематики: "
         f"cover, content (факт 1 с 3 короткими метриками), content (факт 2 с 2 короткими метриками), "
-        f"protocol (3 конкретных биохимических/поведенческих шага по теме с кодами '01 // ТЕГ'), cta (оффер на гайд в боте)."
+        f"protocol (3 конкретных биохимических/поведенческих шага по теме с кодами '01 // ТЕГ'), cta (оффер на гайд в боте). "
+        f"И для 'caption' напиши полноценный текст Instagram-поста (500–850 символов, на «ты», 4–5 эмодзи, БЕЗ звёздочек `*`, с НЕЙРО в конце и 6–8 хэштегами)."
     )
 
     deck_data = None
@@ -660,24 +725,7 @@ async def generate_carousel_deck(custom_topic: Optional[str] = None) -> Tuple[Di
 
     # Прогоняем через нормализатор — это гарантирует заполнение всех слайдов!
     deck_data = normalize_deck(deck_data, topic_title)
-    if not post_caption or len(post_caption.strip()) < 100 or _has_foreign_script(post_caption):
-        post_caption = (
-            f"🧠 {topic_title.upper()}\n\n"
-            f"Разбираем реальный нейробиологический механизм без воды и капитанских советов — "
-            f"почему стандартные привычки дают сбой и какие 3 рычага реально переключают мозг.\n\n"
-            f"📌 Листай карусель — там конкретная схема.\n\n"
-            f"🎁 Полный 6-страничный PDF «Нейро-Стек: Управление префронтальной корой» уже ждёт в Telegram.\n\n"
-            f"👉 Пиши кодовое слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на выдачу за 5 секунд!\n\n"
-            f"#нейробиология #мозг #фокус #дофамин #сон #биохакинг #продуктивность"
-        )
-
-    post_caption = re.sub(r"(?i)ссылка в шапке профиля\s*(?:или\s*)?", "", post_caption)
-    post_caption = clean_russian_text(post_caption)
-    if "нейро" not in post_caption.lower():
-        post_caption = (
-            post_caption.rstrip()
-            + "\n\n👉 Пиши кодовое слово НЕЙРО в комментарии или в Директ — вышлем прямую ссылку на 6-страничный PDF в Telegram!"
-        )
+    post_caption = _finalize_carousel_caption(deck_data, topic_title, post_caption)
     return deck_data, topic_title, post_caption
 
 

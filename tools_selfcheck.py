@@ -439,6 +439,11 @@ async def main() -> int:
     )
     check("carousel json parser handles fences and trailing commas",
           parsed_noisy is not None and parsed_noisy.get("topic") == "холестерол")
+    short_bad_cap = "Холестерин — это не просто слово. Он может *строить* или *разрушать* мозг."
+    rich_cap = carousel_ai._finalize_carousel_caption(fb_chol, "холестерол", short_bad_cap)
+    check("short caption is expanded with emoji, hashtags and no asterisks",
+          "*" not in rich_cap and "#" in rich_cap and "🧠" in rich_cap and len(rich_cap) >= 350,
+          f"len={len(rich_cap)}")
     norm_custom = carousel_ai.normalize_deck({
         "meta": {"issue_code": "ВЫПУСК №11", "classification": "РАЗБОР"},
         "slides": [
